@@ -15,12 +15,11 @@ import { PageHeader } from "@/components/custom/PageHeader";
 import { Caption, ShortFrame, STYLES } from "@/components/custom/Brand";
 import { cn } from "@/lib/utils";
 
-type Stage = "script" | "voice" | "captions" | "images" | "saving";
+type Stage = "script" | "voice" | "images" | "saving";
 
 const STAGES: { key: Stage; label: string; running: string }[] = [
   { key: "script", label: "Script", running: "Writing the script" },
-  { key: "voice", label: "Voiceover", running: "Recording the voiceover" },
-  { key: "captions", label: "Captions", running: "Timing the captions" },
+  { key: "voice", label: "Voiceover and captions", running: "Recording the voiceover" },
   { key: "images", label: "Images", running: "Illustrating scenes" },
 ];
 
@@ -47,7 +46,11 @@ const CreatePage = () => {
 
   const fail = (message: string, err: unknown) => {
     console.error(message, err);
-    setError(message);
+    // Show the server's message for limits the user can act on (e.g. free quota used up)
+    const serverMessage = axios.isAxiosError(err) && err.response?.status === 429
+      ? (err.response.data as { error?: string })?.error
+      : undefined;
+    setError(serverMessage ?? message);
     setStage(null);
   };
 
@@ -89,31 +92,20 @@ const CreatePage = () => {
     setStage("voice");
     const scriptText = script.map((item) => item.contentText).join(" ");
     try {
+      // The voiceover response carries word-level timings, so captions come free
       const res = await axios.post("/api/generate-audio", { text: scriptText });
       const url = res?.data?.result;
-      if (!url) throw new Error("No audio URL");
-      setVideoData((prev) => ({ ...prev, audioFileURL: url }));
+      const captions = res?.data?.captions;
+      if (!url || !captions?.length) throw new Error("No audio or captions");
+      setVideoData((prev) => ({ ...prev, audioFileURL: url, captionFile: captions }));
       markDone("voice");
-      generateCaptionFile(url, script);
+      generateImage(script);
     } catch (err) {
       fail("Couldn't record the voiceover. Try again.", err);
     }
   };
 
-  // 3. captions
-  const generateCaptionFile = async (audioFileURL: string, script: StoryElements) => {
-    setStage("captions");
-    try {
-      const res = await axios.post("/api/generate-caption", { audioFileURL });
-      setVideoData((prev) => ({ ...prev, captionFile: res?.data?.result }));
-      markDone("captions");
-      generateImage(script);
-    } catch (err) {
-      fail("Couldn't time the captions. Try again.", err);
-    }
-  };
-
-  // 4. images
+  // 3. images
   const generateImage = async (script: StoryElements) => {
     setStage("images");
     const images: string[] = [];
